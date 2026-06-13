@@ -1,0 +1,16 @@
+-r requirements.txt
+
+# Testing
+pytest==8.3.4
+pytest-asyncio==0.24.0
+pytest-cov==6.0.0
+httpx==0.28.1
+
+# Code quality
+ruff==0.8.4
+mypy==1.13.0
+pre-commit==4.0.1
+
+# Dev utilities
+ipython==8.30.0
+rich==13.9.4

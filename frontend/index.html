@@ -1,0 +1,728 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shadow LLM Platform</title>
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <style>
+    body { font-family: 'Inter', system-ui, sans-serif; }
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    input[type=range] { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: #334155; outline: none; cursor: pointer; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #3b82f6; cursor: pointer; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100">
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+const API = 'http://localhost:8000';
+
+// ── utils ──────────────────────────────────────────────────────────────────
+function cx(...classes) { return classes.filter(Boolean).join(' '); }
+
+function simColor(v) {
+  if (v == null) return 'text-slate-500';
+  if (v >= 0.85) return 'text-emerald-400';
+  if (v >= 0.75) return 'text-amber-400';
+  return 'text-rose-400';
+}
+
+function fmtTime(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function fmtCost(usd) {
+  if (usd == null) return '—';
+  const sign = usd >= 0 ? '+' : '';
+  if (Math.abs(usd) === 0) return '$0.00';
+  if (Math.abs(usd) < 0.001) return sign + '$' + usd.toFixed(6);
+  return sign + '$' + usd.toFixed(5);
+}
+
+function trunc(s, n) {
+  if (!s) return '—';
+  n = n || 70;
+  return s.length > n ? s.slice(0, n) + '…' : s;
+}
+
+// ── shared components ──────────────────────────────────────────────────────
+function Spinner() {
+  return (
+    <div className="w-4 h-4 border-2 border-slate-600 border-t-blue-400 rounded-full animate-spin" />
+  );
+}
+
+function Badge(props) {
+  var variant = props.variant || 'default';
+  var v = {
+    default: 'bg-slate-800 text-slate-300 border-slate-700',
+    green:   'bg-emerald-950 text-emerald-400 border-emerald-800',
+    yellow:  'bg-amber-950 text-amber-400 border-amber-800',
+    red:     'bg-rose-950 text-rose-400 border-rose-800',
+    blue:    'bg-blue-950 text-blue-400 border-blue-800',
+  }[variant] || '';
+  return (
+    <span className={cx('inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium border', v)}>
+      {props.children}
+    </span>
+  );
+}
+
+function StatusPill(props) {
+  return (
+    <span className={cx(
+      'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border',
+      props.ok
+        ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
+        : 'bg-rose-950 text-rose-400 border-rose-800'
+    )}>
+      <span className={cx('w-1.5 h-1.5 rounded-full', props.ok ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400')} />
+      {props.label}
+    </span>
+  );
+}
+
+function Card(props) {
+  return (
+    <div className={cx('bg-slate-900 border border-slate-800 rounded-2xl', props.className)}>
+      {props.children}
+    </div>
+  );
+}
+
+function Btn(props) {
+  var variant = props.variant || 'primary';
+  var size = props.size || 'md';
+  var v = {
+    primary:   'bg-blue-600 hover:bg-blue-500 text-white',
+    secondary: 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700',
+    danger:    'bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800',
+  }[variant] || '';
+  var s = { sm: 'px-3 py-1.5 text-xs', md: 'px-4 py-2 text-sm', lg: 'px-5 py-2.5 text-sm' }[size] || '';
+  return (
+    <button
+      type={props.type || 'button'}
+      onClick={props.onClick}
+      disabled={props.disabled}
+      className={cx(
+        'inline-flex items-center gap-2 font-medium rounded-xl transition-colors',
+        'disabled:opacity-40 disabled:cursor-not-allowed',
+        v, s, props.className
+      )}
+    >
+      {props.children}
+    </button>
+  );
+}
+
+function Field(props) {
+  return (
+    <div>
+      {props.label && <label className="block text-xs font-medium text-slate-400 mb-1.5">{props.label}</label>}
+      {props.children}
+    </div>
+  );
+}
+
+function TextInput(props) {
+  var { label, className, ...rest } = props;
+  return (
+    <Field label={label}>
+      <input {...rest} className={cx(
+        'w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm',
+        'text-slate-100 placeholder-slate-600',
+        'focus:outline-none focus:border-blue-500 transition',
+        className
+      )} />
+    </Field>
+  );
+}
+
+// ── Chat Tab ───────────────────────────────────────────────────────────────
+function ChatTab() {
+  var [msgs, setMsgs] = useState([]);
+  var [input, setInput] = useState('');
+  var [busy, setBusy] = useState(false);
+  var [err, setErr] = useState(null);
+  var bottomRef = useRef(null);
+
+  useEffect(function() {
+    if (bottomRef.current) bottomRef.current.scrollIntoView({ behavior: 'smooth' });
+  }, [msgs]);
+
+  async function send() {
+    var text = input.trim();
+    if (!text || busy) return;
+    setInput('');
+    setErr(null);
+    var uid = Date.now();
+    setMsgs(function(prev) { return [...prev, { role: 'user', content: text, uid: uid }]; });
+    setBusy(true);
+    try {
+      var res = await fetch(API + '/v1/shadow/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: text }], max_tokens: 1024 }),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status + ' — ' + await res.text());
+      var data = await res.json();
+      setMsgs(function(prev) { return [...prev, Object.assign({ role: 'assistant', uid: Date.now() }, data)]; });
+    } catch (e) {
+      setErr(e.message);
+      setMsgs(function(prev) { return prev.filter(function(m) { return m.uid !== uid; }); });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onKey(e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+  }
+
+  return (
+    <div className="flex flex-col" style={{ height: 'calc(100vh - 152px)' }}>
+      <div className="flex-1 overflow-y-auto space-y-4 pb-4 pr-1">
+        {msgs.length === 0 && (
+          <div className="h-full flex flex-col items-center justify-center text-slate-600 gap-2 select-none">
+            <span style={{ fontSize: '2.5rem' }}>💬</span>
+            <p className="text-sm">Send a message to route it through the shadow LLM pipeline</p>
+          </div>
+        )}
+        {msgs.map(function(msg) {
+          return (
+            <div key={msg.uid} className={cx('flex gap-3', msg.role === 'user' ? 'justify-end' : 'justify-start')}>
+              {msg.role === 'assistant' && (
+                <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-violet-600 flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 text-white">
+                  S
+                </div>
+              )}
+              <div className={cx('max-w-[72%] flex flex-col gap-1.5', msg.role === 'user' ? 'items-end' : 'items-start')}>
+                <div className={cx(
+                  'px-4 py-3 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap',
+                  msg.role === 'user'
+                    ? 'bg-blue-600 text-white rounded-tr-sm'
+                    : 'bg-slate-800 border border-slate-700 text-slate-100 rounded-tl-sm'
+                )}>
+                  {msg.content}
+                </div>
+                {msg.role === 'assistant' && (
+                  <div className="flex flex-wrap items-center gap-2 px-1">
+                    <span className="text-xs text-slate-500 font-mono">{msg.model}</span>
+                    <span className="text-slate-700">·</span>
+                    <span className="text-xs text-slate-500">{msg.latency_ms != null ? Math.round(msg.latency_ms) + ' ms' : ''}</span>
+                    {msg.shadowed && <Badge variant="green">⚡ shadowed</Badge>}
+                  </div>
+                )}
+              </div>
+              {msg.role === 'user' && (
+                <div className="w-7 h-7 rounded-lg bg-slate-700 flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">
+                  U
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {busy && (
+          <div className="flex gap-3">
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-violet-600 flex items-center justify-center text-xs font-bold shrink-0 text-white">S</div>
+            <div className="bg-slate-800 border border-slate-700 rounded-2xl rounded-tl-sm px-4 py-3.5 flex items-center gap-1.5">
+              {[0, 1, 2].map(function(i) {
+                return (
+                  <span key={i} className="w-1.5 h-1.5 bg-slate-500 rounded-full inline-block animate-bounce"
+                    style={{ animationDelay: (i * 0.12) + 's' }} />
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {err && (
+          <div className="flex justify-center">
+            <div className="bg-rose-950 border border-rose-800 text-rose-400 text-xs px-4 py-2 rounded-xl">
+              Error: {err}
+            </div>
+          </div>
+        )}
+        <div ref={bottomRef} />
+      </div>
+
+      <div className="pt-4 border-t border-slate-800 flex gap-3">
+        <textarea
+          rows={3}
+          value={input}
+          onChange={function(e) { setInput(e.target.value); }}
+          onKeyDown={onKey}
+          placeholder="Ask anything… (Enter to send · Shift+Enter for newline)"
+          className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-blue-500 transition resize-none"
+        />
+        <Btn onClick={send} disabled={busy || !input.trim()} size="lg" className="self-end h-14 px-6">
+          {busy ? <Spinner /> : 'Send'}
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+// ── Experiments Tab ────────────────────────────────────────────────────────
+function ExperimentsTab() {
+  var [active, setActive] = useState(null);
+  var [traffic, setTraffic] = useState(10);
+  var [form, setForm] = useState({
+    name: '', primary_model: 'claude-sonnet-4-6',
+    shadow_model: 'claude-opus-4-8', traffic_percent: 10,
+    success_threshold: 0.85, description: '',
+  });
+  var [busy, setBusy] = useState(false);
+  var [flash, setFlash] = useState(null);
+
+  useEffect(function() { loadActive(); }, []);
+
+  async function loadActive() {
+    try {
+      var res = await fetch(API + '/v1/experiments/active');
+      if (res.ok) {
+        var d = await res.json();
+        setActive(d);
+        setTraffic(d.traffic_percent);
+      } else {
+        setActive(null);
+      }
+    } catch (_) {}
+  }
+
+  function set(key, val) { setForm(function(f) { return Object.assign({}, f, { [key]: val }); }); }
+
+  async function create(e) {
+    e.preventDefault();
+    setBusy(true); setFlash(null);
+    try {
+      var res = await fetch(API + '/v1/experiments/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      setFlash({ ok: true, msg: 'Experiment created.' });
+      await loadActive();
+    } catch (ex) {
+      setFlash({ ok: false, msg: ex.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function patchTraffic(pct) {
+    if (!active) return;
+    try {
+      var res = await fetch(API + '/v1/experiments/' + active.id + '/traffic', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ traffic_percent: pct }),
+      });
+      if (res.ok) setActive(await res.json());
+    } catch (_) {}
+  }
+
+  async function complete() {
+    if (!active || !confirm('Mark "' + active.name + '" as complete?')) return;
+    try {
+      var res = await fetch(API + '/v1/experiments/' + active.id + '/complete', { method: 'POST' });
+      if (res.ok) {
+        setActive(null);
+        setFlash({ ok: true, msg: 'Experiment completed.' });
+      }
+    } catch (_) {}
+  }
+
+  return (
+    <div className="space-y-5 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 152px)' }}>
+      {active ? (
+        <Card className="p-6">
+          <div className="flex items-start justify-between mb-5">
+            <div>
+              <div className="flex items-center gap-3 mb-1">
+                <h2 className="font-semibold text-lg">{active.name}</h2>
+                <StatusPill ok={true} label="Active" />
+              </div>
+              {active.description && <p className="text-slate-400 text-sm">{active.description}</p>}
+            </div>
+            <Btn variant="danger" size="sm" onClick={complete}>Mark Complete</Btn>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+            {[
+              { label: 'Primary Model', value: active.primary_model, cls: 'text-blue-400 font-mono' },
+              { label: 'Shadow Model',  value: active.shadow_model,  cls: 'text-purple-400 font-mono' },
+              { label: 'Threshold',     value: (active.success_threshold * 100).toFixed(0) + '% similarity', cls: '' },
+              { label: 'Started',       value: new Date(active.start_time).toLocaleDateString(), cls: '' },
+            ].map(function(item) {
+              return (
+                <div key={item.label} className="bg-slate-950 rounded-xl p-3 border border-slate-800">
+                  <p className="text-xs text-slate-500 mb-0.5">{item.label}</p>
+                  <p className={cx('text-sm font-medium truncate', item.cls)}>{item.value}</p>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="bg-slate-950 rounded-xl p-4 border border-slate-800">
+            <div className="flex justify-between items-center mb-3">
+              <span className="text-sm font-medium text-slate-300">Shadow Traffic</span>
+              <span className="text-2xl font-bold tabular-nums text-blue-400">{traffic}%</span>
+            </div>
+            <input type="range" min={0} max={100} step={5}
+              value={traffic}
+              onChange={function(e) { setTraffic(Number(e.target.value)); }}
+              onMouseUp={function(e) { patchTraffic(Number(e.target.value)); }}
+              onTouchEnd={function(e) { patchTraffic(Number(e.currentTarget.value)); }}
+              className="w-full"
+            />
+            <div className="flex justify-between text-xs text-slate-600 mt-1.5">
+              <span>0% off</span><span>50%</span><span>100%</span>
+            </div>
+          </div>
+        </Card>
+      ) : (
+        <Card className="p-6">
+          <div className="flex items-center gap-3 text-slate-500">
+            <span style={{ fontSize: '1.75rem' }}>⚗️</span>
+            <div>
+              <p className="text-sm font-medium text-slate-400">No active experiment</p>
+              <p className="text-xs">Create one below to start capturing shadow runs.</p>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      <Card className="p-6">
+        <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-widest mb-5">New Experiment</h3>
+        <form onSubmit={create} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="sm:col-span-2">
+              <TextInput label="Name" required={true} placeholder="sonnet-vs-opus-q3"
+                value={form.name} onChange={function(e) { set('name', e.target.value); }} />
+            </div>
+            <TextInput label="Primary Model" required={true} placeholder="claude-sonnet-4-6"
+              className="font-mono" value={form.primary_model}
+              onChange={function(e) { set('primary_model', e.target.value); }} />
+            <TextInput label="Shadow Model" required={true} placeholder="claude-opus-4-8"
+              className="font-mono" value={form.shadow_model}
+              onChange={function(e) { set('shadow_model', e.target.value); }} />
+            <Field label={'Initial Traffic — ' + form.traffic_percent + '%'}>
+              <input type="range" min={0} max={100} step={5} className="w-full mt-2"
+                value={form.traffic_percent}
+                onChange={function(e) { set('traffic_percent', Number(e.target.value)); }} />
+            </Field>
+            <TextInput label="Success Threshold (0–1)" type="number" min={0} max={1} step={0.05}
+              value={form.success_threshold}
+              onChange={function(e) { set('success_threshold', Number(e.target.value)); }} />
+            <div className="sm:col-span-2">
+              <TextInput label="Description (optional)" placeholder="What are we validating?"
+                value={form.description} onChange={function(e) { set('description', e.target.value); }} />
+            </div>
+          </div>
+          {flash && (
+            <p className={cx('text-sm', flash.ok ? 'text-emerald-400' : 'text-rose-400')}>{flash.msg}</p>
+          )}
+          <Btn type="submit" disabled={busy}>
+            {busy ? <Spinner /> : 'Create Experiment'}
+          </Btn>
+        </form>
+      </Card>
+    </div>
+  );
+}
+
+// ── Shadow Runs Tab ────────────────────────────────────────────────────────
+function ShadowRunsTab() {
+  var [runs, setRuns] = useState([]);
+  var [loading, setLoading] = useState(false);
+  var [err, setErr] = useState(null);
+  var [rev, setRev] = useState(0);
+
+  useEffect(function() {
+    var alive = true;
+    async function load() {
+      setLoading(true);
+      try {
+        var res = await fetch(API + '/v1/shadow/runs?limit=20');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        if (alive) { setRuns(await res.json()); setErr(null); }
+      } catch (e) {
+        if (alive) setErr(e.message);
+      } finally {
+        if (alive) setLoading(false);
+      }
+    }
+    load();
+    var iv = setInterval(load, 10000);
+    return function() { alive = false; clearInterval(iv); };
+  }, [rev]);
+
+  return (
+    <div style={{ maxHeight: 'calc(100vh - 152px)', overflowY: 'auto' }}>
+      <div className="flex items-center justify-between mb-3 sticky top-0 bg-slate-950 py-1 z-10">
+        <p className="text-xs text-slate-500">Latest 20 runs · auto-refreshes every 10 s</p>
+        <div className="flex items-center gap-3">
+          {loading && <Spinner />}
+          <Btn variant="secondary" size="sm" onClick={function() { setRev(function(r) { return r + 1; }); }}>Refresh</Btn>
+        </div>
+      </div>
+
+      {err && (
+        <div className="bg-rose-950 border border-rose-800 text-rose-400 text-sm px-4 py-3 rounded-xl mb-4">
+          {err}
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-slate-800 overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="bg-slate-900 border-b border-slate-800">
+                {['Time', 'Primary', 'Shadow', 'Similarity', 'Cost Delta', 'Latency Delta', 'Flag'].map(function(h, i) {
+                  return (
+                    <th key={h} className={cx(
+                      'px-4 py-3 font-medium text-slate-400 whitespace-nowrap',
+                      (i === 3 || i === 4 || i === 5) ? 'text-right' : i === 6 ? 'text-center' : 'text-left'
+                    )}>{h}</th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {runs.length === 0 && !loading && (
+                <tr>
+                  <td colSpan={7} className="text-center py-16 text-slate-600">
+                    <div className="flex flex-col items-center gap-2">
+                      <span style={{ fontSize: '2rem' }}>🔀</span>
+                      <span className="text-sm">No shadow runs yet. Enable traffic in Experiments and send a chat message.</span>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              {runs.map(function(run) {
+                var latDelta = run.latency_delta_ms;
+                var latColor = latDelta > 300 ? 'text-rose-400' : latDelta > 0 ? 'text-amber-400' : 'text-emerald-400';
+                return (
+                  <tr key={run.id} className="border-b border-slate-800/50 hover:bg-slate-900/40 transition-colors">
+                    <td className="px-4 py-3 text-slate-500 font-mono whitespace-nowrap">{fmtTime(run.created_at)}</td>
+                    <td className="px-4 py-3 max-w-xs">
+                      <p className="text-slate-300 truncate" title={run.primary_output}>{trunc(run.primary_output)}</p>
+                      <p className="text-slate-600 font-mono mt-0.5" style={{ fontSize: '0.625rem' }}>{run.primary_model}</p>
+                    </td>
+                    <td className="px-4 py-3 max-w-xs">
+                      <p className="text-slate-300 truncate" title={run.shadow_output}>{trunc(run.shadow_output)}</p>
+                      <p className="text-slate-600 font-mono mt-0.5" style={{ fontSize: '0.625rem' }}>{run.shadow_model}</p>
+                    </td>
+                    <td className={cx('px-4 py-3 text-right font-mono font-semibold', simColor(run.semantic_similarity))}>
+                      {run.semantic_similarity != null ? (run.semantic_similarity * 100).toFixed(1) + '%' : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-slate-400">{fmtCost(run.cost_delta_usd)}</td>
+                    <td className={cx('px-4 py-3 text-right font-mono', latColor)}>
+                      {latDelta != null ? (latDelta >= 0 ? '+' : '') + Math.round(latDelta) + ' ms' : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-center">
+                      <span
+                        title={run.significant_divergence ? 'Significant divergence' : 'OK'}
+                        className={cx('inline-block w-2 h-2 rounded-full', run.significant_divergence ? 'bg-rose-400' : 'bg-emerald-400')}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Status Tab ─────────────────────────────────────────────────────────────
+function StatusTab() {
+  var [health, setHealth] = useState(null);
+  var [loading, setLoading] = useState(false);
+
+  useEffect(function() {
+    fetchHealth();
+    var iv = setInterval(fetchHealth, 15000);
+    return function() { clearInterval(iv); };
+  }, []);
+
+  async function fetchHealth() {
+    setLoading(true);
+    try {
+      var res = await fetch(API + '/ready');
+      setHealth(await res.json());
+    } catch (_) {
+      setHealth({ status: 'error', checks: { postgres: 'error', redis: 'error', shadow_router: 'error' } });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  var checks = (health && health.checks) ? health.checks : {};
+  var services = [
+    { key: 'postgres',      label: 'PostgreSQL',    desc: 'Primary async database (asyncpg + SQLAlchemy 2.0)' },
+    { key: 'redis',         label: 'Redis',         desc: 'Session cache — rate limiting and pub/sub'         },
+    { key: 'shadow_router', label: 'Shadow Router', desc: 'httpx connection pool for primary and shadow LLMs' },
+  ];
+  var links = [
+    { href: 'http://localhost:3000',      label: 'Grafana',    desc: 'Shadow LLM Overview — 4 live panels', icon: '📊' },
+    { href: 'http://localhost:9090',      label: 'Prometheus', desc: 'Raw metrics, histograms and alert rules', icon: '🔥' },
+    { href: 'http://localhost:8000/docs', label: 'API Docs',   desc: 'FastAPI interactive OpenAPI explorer', icon: '📚' },
+  ];
+
+  return (
+    <div className="space-y-5 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 152px)' }}>
+      <Card className="p-6">
+        <div className="flex items-center justify-between mb-5">
+          <h2 className="font-semibold">Service Health</h2>
+          <div className="flex items-center gap-3">
+            {loading && <Spinner />}
+            {health && <StatusPill ok={health.status === 'ok'} label={health.status === 'ok' ? 'All systems go' : 'Degraded'} />}
+            <Btn variant="secondary" size="sm" onClick={fetchHealth}>Refresh</Btn>
+          </div>
+        </div>
+        <div className="space-y-2">
+          {services.map(function(svc) {
+            return (
+              <div key={svc.key} className="flex items-center justify-between p-4 bg-slate-950 rounded-xl border border-slate-800">
+                <div className="flex items-center gap-3">
+                  <span className={cx('w-2.5 h-2.5 rounded-full shrink-0', checks[svc.key] === 'ok' ? 'bg-emerald-400' : 'bg-rose-400')} />
+                  <div>
+                    <p className="text-sm font-medium">{svc.label}</p>
+                    <p className="text-xs text-slate-500">{svc.desc}</p>
+                  </div>
+                </div>
+                <Badge variant={checks[svc.key] === 'ok' ? 'green' : 'red'}>{checks[svc.key] || '—'}</Badge>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      <Card className="p-6">
+        <h2 className="font-semibold mb-4">Observability Tools</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {links.map(function(link) {
+            return (
+              <a key={link.href} href={link.href} target="_blank" rel="noopener noreferrer"
+                className="group flex flex-col gap-3 p-4 bg-slate-950 rounded-xl border border-slate-800 hover:border-blue-700 transition-colors"
+              >
+                <div className="flex items-center justify-between">
+                  <span style={{ fontSize: '1.5rem' }}>{link.icon}</span>
+                  <span className="text-slate-600 group-hover:text-blue-400 transition-colors text-lg">↗</span>
+                </div>
+                <div>
+                  <p className="text-sm font-semibold group-hover:text-blue-400 transition-colors">{link.label}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">{link.desc}</p>
+                </div>
+              </a>
+            );
+          })}
+        </div>
+      </Card>
+
+      <Card className="p-6">
+        <h2 className="font-semibold mb-3">Stack</h2>
+        <p className="text-sm text-slate-400 leading-relaxed mb-4">
+          Shadow LLM Platform validates candidate models under real production traffic before cutover.
+          Requests are mirrored asynchronously to the shadow model with zero latency impact on users.
+          Responses are scored using sentence-transformers MiniLM-L6 (semantic similarity) and NLTK BLEU
+          (lexical), stored in PostgreSQL, and surfaced here in real time.
+        </p>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {[
+            ['Framework', 'FastAPI 0.115'],
+            ['Database', 'PostgreSQL + asyncpg'],
+            ['Scoring', 'MiniLM-L6 + BLEU'],
+            ['Observability', 'OTEL + Prometheus'],
+          ].map(function(pair) {
+            return (
+              <div key={pair[0]} className="bg-slate-950 rounded-xl p-3 border border-slate-800">
+                <p className="text-xs text-slate-500 mb-0.5">{pair[0]}</p>
+                <p className="text-xs font-medium text-slate-300">{pair[1]}</p>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// ── App shell ──────────────────────────────────────────────────────────────
+var TABS = [
+  { id: 'chat',        label: 'Chat',          icon: '💬' },
+  { id: 'experiments', label: 'Experiments',   icon: '⚗️'  },
+  { id: 'runs',        label: 'Shadow Runs',   icon: '🔀' },
+  { id: 'status',      label: 'System Status', icon: '📡' },
+];
+
+function App() {
+  var [tab, setTab] = useState('chat');
+  return (
+    <div className="min-h-screen bg-slate-950">
+      <header className="border-b border-slate-800 bg-slate-950 sticky top-0 z-20">
+        <div className="max-w-7xl mx-auto px-6 h-14 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-violet-600 flex items-center justify-center text-white font-bold text-sm">
+              S
+            </div>
+            <div>
+              <span className="font-semibold text-sm">Shadow LLM Platform</span>
+              <span className="text-slate-500 text-xs ml-2 hidden sm:inline">· Real-time model validation</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse" />
+            <span className="text-xs text-slate-500 font-mono">localhost:8000</span>
+          </div>
+        </div>
+      </header>
+
+      <nav className="border-b border-slate-800 bg-slate-950">
+        <div className="max-w-7xl mx-auto px-6 flex gap-0.5 overflow-x-auto">
+          {TABS.map(function(t) {
+            return (
+              <button key={t.id} onClick={function() { setTab(t.id); }}
+                className={cx(
+                  'flex items-center gap-2 px-4 py-3.5 text-sm font-medium border-b-2 whitespace-nowrap transition-colors shrink-0',
+                  tab === t.id
+                    ? 'border-blue-500 text-blue-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-300'
+                )}
+              >
+                {t.icon} {t.label}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <main className="max-w-7xl mx-auto px-6 py-5">
+        {tab === 'chat'        && <ChatTab />}
+        {tab === 'experiments' && <ExperimentsTab />}
+        {tab === 'runs'        && <ShadowRunsTab />}
+        {tab === 'status'      && <StatusTab />}
+      </main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+﻿global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # FastAPI application — Prometheus client metrics exposed at /metrics
+  - job_name: shadow_llm_app
+    static_configs:
+      - targets: ["shadow_llm_app:8000"]
+    metrics_path: /metrics
+    scrape_interval: 15s
+
+  # OTEL Collector — metrics that passed through the collector pipeline
+  # The collector prometheus exporter listens on port 8889.
+  - job_name: otel_collector
+    static_configs:
+      - targets: ["otel-collector:8889"]
+    metrics_path: /metrics
+    scrape_interval: 15s
