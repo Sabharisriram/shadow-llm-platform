@@ -140,7 +140,7 @@ When the shadow model consistently meets your quality threshold (configurable se
 
 ```bash
 # 1. Clone
-git clone https://github.com/your-username/shadow-llm-platform.git
+git clone https://github.com/Sabharisriram/shadow-llm-platform.git
 cd shadow-llm-platform
 
 # 2. Configure
@@ -220,6 +220,8 @@ pytest tests/unit/test_comparator.py -v
 pytest tests/unit/test_traffic_splitter.py -v
 ```
 
+Integration tests read required settings from `.env`, so run `cp .env.example .env` once before the first run.
+
 Tests use `sqlite+aiosqlite:///:memory:` — no Postgres or Redis required. The `sentence_transformers` module is stubbed via `patch.dict(sys.modules, ...)` so tests run without downloading model weights.
 
 ---
@@ -268,7 +270,7 @@ shadow-llm-platform/
 │   │   ├── test_comparator.py         # 25 tests: scorer, pricing, divergence flag
 │   │   └── test_traffic_splitter.py   # 23 tests: all three strategies + boundaries
 │   └── integration/
-│       └── test_shadow_api.py         # 16 tests: /chat, /health, /ready, /experiments
+│       └── test_shadow_api.py         # 20 tests: /chat, /health, /ready, /experiments
 ├── scripts/seed_db.py                 # Inserts 1 experiment + 50 realistic shadow runs
 ├── dashboards/shadow_overview.json    # Grafana 10.x dashboard — 4 panels
 ├── observability/
